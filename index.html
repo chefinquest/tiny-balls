@@ -6,12 +6,11 @@
   <title>Tiny Balls</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #f3f3f1; }
-    canvas { display: block; width: 100vw; height: 100vh; cursor: grab; touch-action: none; }
-    canvas:active { cursor: grabbing; }
+    canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; touch-action: none; }
   </style>
 </head>
 <body>
-  <canvas id="c" aria-label="200 tiny bouncing blue, red, green, and yellow balls"></canvas>
+  <canvas id="c" aria-label="200 tiny colored balls clustering around an invisible gravity core and scattering near the cursor"></canvas>
 
   <script type="module">
     import * as THREE from 'https://esm.sh/three@0.165.0';
@@ -61,7 +60,7 @@
     scene.add(group);
 
     const palette = [0x1677ff, 0xff2d2d, 0x18c964, 0xffd60a];
-    const geometry = new THREE.SphereGeometry(0.145, 32, 16);
+    const geometry = new THREE.SphereGeometry(0.105, 32, 16);
     const material = new THREE.MeshPhysicalMaterial({
       roughness: 0.16,
       metalness: 0.02,
@@ -81,17 +80,14 @@
 
     const color = new THREE.Color();
     for (let i = 0; i < count; i++) {
-      const radius = THREE.MathUtils.randFloat(0.10, 0.19);
-      const p = new THREE.Vector3(
-        THREE.MathUtils.randFloatSpread(4.5),
-        THREE.MathUtils.randFloatSpread(4.1),
-        THREE.MathUtils.randFloatSpread(4.5)
-      );
-      if (p.length() > 2.7) p.setLength(THREE.MathUtils.randFloat(0.5, 2.7));
+      const radius = THREE.MathUtils.randFloat(0.07, 0.13);
+      const p = new THREE.Vector3()
+        .randomDirection()
+        .multiplyScalar(THREE.MathUtils.randFloat(0.35, 1.8));
       const v = new THREE.Vector3(
-        THREE.MathUtils.randFloatSpread(0.018),
-        THREE.MathUtils.randFloatSpread(0.018),
-        THREE.MathUtils.randFloatSpread(0.018)
+        THREE.MathUtils.randFloatSpread(0.012),
+        THREE.MathUtils.randFloatSpread(0.012),
+        THREE.MathUtils.randFloatSpread(0.012)
       );
       balls.push({ p, v, r: radius, phase: Math.random() * Math.PI * 2 });
       mesh.setColorAt(i, color.setHex(palette[i % palette.length]));
@@ -100,10 +96,15 @@
 
     const pointer = {
       down: false,
-      x: 0,
-      y: 0,
-      lastX: 0,
-      lastY: 0,
+      active: false,
+      x: innerWidth / 2,
+      y: innerHeight / 2,
+      nx: 0,
+      ny: 0,
+      lastX: innerWidth / 2,
+      lastY: innerHeight / 2,
+      scatter: 0,
+      scatterPoint: new THREE.Vector3(),
       rotX: -0.16,
       rotY: 0.24,
       targetX: -0.16,
@@ -111,12 +112,18 @@
       spin: 0.0018
     };
 
-    function pointerXY(e) {
-      const t = e.touches ? e.touches[0] : e;
-      return { x: t.clientX, y: t.clientY };
+    function updateCursor(e, kick = 1) {
+      pointer.active = true;
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+      pointer.nx = (e.clientX / innerWidth) * 2 - 1;
+      pointer.ny = -(e.clientY / innerHeight) * 2 + 1;
+      pointer.scatter = Math.min(1, pointer.scatter + kick);
+      pointer.scatterPoint.set(pointer.nx * 2.8, pointer.ny * 1.85, 0.15);
     }
 
     canvas.addEventListener('pointerdown', (e) => {
+      updateCursor(e, 0.8);
       pointer.down = true;
       pointer.lastX = pointer.x = e.clientX;
       pointer.lastY = pointer.y = e.clientY;
@@ -124,15 +131,21 @@
     });
 
     canvas.addEventListener('pointermove', (e) => {
-      if (!pointer.down) return;
       const dx = e.clientX - pointer.lastX;
       const dy = e.clientY - pointer.lastY;
-      pointer.targetY += dx * 0.006;
-      pointer.targetX += dy * 0.006;
-      pointer.targetX = THREE.MathUtils.clamp(pointer.targetX, -1.05, 1.05);
-      pointer.spin = dx * 0.00055;
+      updateCursor(e, Math.min(0.42, 0.035 + Math.hypot(dx, dy) * 0.008));
+      if (pointer.down) {
+        pointer.targetY += dx * 0.0035;
+        pointer.targetX += dy * 0.0035;
+        pointer.targetX = THREE.MathUtils.clamp(pointer.targetX, -1.05, 1.05);
+      }
+      pointer.spin = dx * 0.00035;
       pointer.lastX = e.clientX;
       pointer.lastY = e.clientY;
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+      pointer.active = false;
     });
 
     function releasePointer(e) {
@@ -142,17 +155,18 @@
     canvas.addEventListener('pointerup', releasePointer);
     canvas.addEventListener('pointercancel', releasePointer);
 
-    canvas.addEventListener('dblclick', burst);
-    canvas.addEventListener('click', (e) => {
-      if (Math.abs(e.clientX - pointer.x) + Math.abs(e.clientY - pointer.y) < 8) burst();
-    });
-
     function burst() {
       for (const b of balls) {
         const out = b.p.clone().normalize().multiplyScalar(THREE.MathUtils.randFloat(0.035, 0.08));
         b.v.add(out);
       }
     }
+
+    canvas.addEventListener('dblclick', burst);
+    canvas.addEventListener('click', (e) => {
+      updateCursor(e, 1);
+      burst();
+    });
 
     function resize() {
       const w = innerWidth;
@@ -165,7 +179,11 @@
     addEventListener('resize', resize);
     resize();
 
-    const limit = 3.15;
+    const limit = 3.35;
+    const core = new THREE.Vector3(0, 0, 0);
+    const cursorForce = new THREE.Vector3();
+    const toCore = new THREE.Vector3();
+    const tangent = new THREE.Vector3();
     const clock = new THREE.Clock();
 
     function animate() {
@@ -180,11 +198,27 @@
 
       for (let i = 0; i < count; i++) {
         const b = balls[i];
-        const breathe = 0.00055 * Math.sin(elapsed * 1.8 + b.phase);
-        b.v.x += breathe;
-        b.v.y += 0.00038 * Math.cos(elapsed * 1.4 + b.phase);
-        b.v.z += 0.00048 * Math.sin(elapsed * 1.2 + b.phase * 1.7);
-        b.v.multiplyScalar(0.994);
+
+        toCore.subVectors(core, b.p);
+        const dist = Math.max(0.08, toCore.length());
+        // Invisible gravity core: close balls orbit gently, far balls get pulled back harder.
+        b.v.addScaledVector(toCore.normalize(), 0.0026 + dist * 0.0009);
+
+        tangent.set(-b.p.y, b.p.x, Math.sin(b.phase + elapsed) * 0.35).normalize();
+        b.v.addScaledVector(tangent, 0.00045);
+
+        if (pointer.active || pointer.scatter > 0.01) {
+          cursorForce.subVectors(b.p, pointer.scatterPoint);
+          const cursorDist = Math.max(0.12, cursorForce.length());
+          const heat = pointer.active ? pointer.scatter : pointer.scatter * 0.5;
+          const repulsion = heat * Math.max(0, 2.85 - cursorDist) * 0.034 / cursorDist;
+          b.v.addScaledVector(cursorForce.normalize(), repulsion);
+        }
+
+        b.v.x += 0.00018 * Math.sin(elapsed * 1.8 + b.phase);
+        b.v.y += 0.00015 * Math.cos(elapsed * 1.4 + b.phase);
+        b.v.z += 0.00016 * Math.sin(elapsed * 1.2 + b.phase * 1.7);
+        b.v.multiplyScalar(0.982);
         b.p.add(b.v);
 
         const wall = limit - b.r;
@@ -192,15 +226,13 @@
         if (Math.abs(b.p.y) > wall) { b.p.y = Math.sign(b.p.y) * wall; b.v.y *= -0.88; }
         if (Math.abs(b.p.z) > wall) { b.p.z = Math.sign(b.p.z) * wall; b.v.z *= -0.88; }
 
-        // Softly keep the cloud dense, without visible containers or controls.
-        b.v.addScaledVector(b.p, -0.00012);
-
         dummy.position.copy(b.p);
         const pulse = 1 + 0.045 * Math.sin(elapsed * 2.1 + b.phase);
-        dummy.scale.setScalar(b.r / 0.145 * pulse);
+        dummy.scale.setScalar(b.r / 0.105 * pulse);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       }
+      pointer.scatter *= pointer.active ? 0.93 : 0.86;
       mesh.instanceMatrix.needsUpdate = true;
 
       renderer.render(scene, camera);
