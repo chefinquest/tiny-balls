@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Tiny Balls</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #f3f3f1; }
+    canvas { display: block; width: 100vw; height: 100vh; cursor: grab; touch-action: none; }
+    canvas:active { cursor: grabbing; }
+  </style>
+</head>
+<body>
+  <canvas id="c" aria-label="200 tiny bouncing blue, red, green, and yellow balls"></canvas>
+
+  <script type="module">
+    import * as THREE from 'https://esm.sh/three@0.165.0';
+
+    const canvas = document.querySelector('#c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setClearColor(0xf3f3f1, 1);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0xf3f3f1, 11, 19);
+
+    const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.1, 60);
+    camera.position.set(0, 0.5, 8.4);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xd7d7d7, 2.4));
+
+    const key = new THREE.DirectionalLight(0xffffff, 3.3);
+    key.position.set(-4.5, 6, 7);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    scene.add(key);
+
+    const rimRed = new THREE.PointLight(0xff4f2f, 26, 18);
+    rimRed.position.set(-5, 2.5, 4);
+    scene.add(rimRed);
+
+    const rimBlue = new THREE.PointLight(0x4fa4ff, 13, 16);
+    rimBlue.position.set(5, -2, 5);
+    scene.add(rimBlue);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.11 })
+    );
+    floor.position.y = -4.05;
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const group = new THREE.Group();
+    scene.add(group);
+
+    const palette = [0x1677ff, 0xff2d2d, 0x18c964, 0xffd60a];
+    const geometry = new THREE.SphereGeometry(0.145, 32, 16);
+    const material = new THREE.MeshPhysicalMaterial({
+      roughness: 0.16,
+      metalness: 0.02,
+      clearcoat: 1,
+      clearcoatRoughness: 0.08,
+      reflectivity: 0.9
+    });
+
+    const count = 200;
+    const balls = [];
+    const dummy = new THREE.Object3D();
+    const mesh = new THREE.InstancedMesh(geometry, material, count);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(mesh);
+
+    const color = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const radius = THREE.MathUtils.randFloat(0.10, 0.19);
+      const p = new THREE.Vector3(
+        THREE.MathUtils.randFloatSpread(4.5),
+        THREE.MathUtils.randFloatSpread(4.1),
+        THREE.MathUtils.randFloatSpread(4.5)
+      );
+      if (p.length() > 2.7) p.setLength(THREE.MathUtils.randFloat(0.5, 2.7));
+      const v = new THREE.Vector3(
+        THREE.MathUtils.randFloatSpread(0.018),
+        THREE.MathUtils.randFloatSpread(0.018),
+        THREE.MathUtils.randFloatSpread(0.018)
+      );
+      balls.push({ p, v, r: radius, phase: Math.random() * Math.PI * 2 });
+      mesh.setColorAt(i, color.setHex(palette[i % palette.length]));
+    }
+    mesh.instanceColor.needsUpdate = true;
+
+    const pointer = {
+      down: false,
+      x: 0,
+      y: 0,
+      lastX: 0,
+      lastY: 0,
+      rotX: -0.16,
+      rotY: 0.24,
+      targetX: -0.16,
+      targetY: 0.24,
+      spin: 0.0018
+    };
+
+    function pointerXY(e) {
+      const t = e.touches ? e.touches[0] : e;
+      return { x: t.clientX, y: t.clientY };
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      pointer.down = true;
+      pointer.lastX = pointer.x = e.clientX;
+      pointer.lastY = pointer.y = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!pointer.down) return;
+      const dx = e.clientX - pointer.lastX;
+      const dy = e.clientY - pointer.lastY;
+      pointer.targetY += dx * 0.006;
+      pointer.targetX += dy * 0.006;
+      pointer.targetX = THREE.MathUtils.clamp(pointer.targetX, -1.05, 1.05);
+      pointer.spin = dx * 0.00055;
+      pointer.lastX = e.clientX;
+      pointer.lastY = e.clientY;
+    });
+
+    function releasePointer(e) {
+      pointer.down = false;
+      try { canvas.releasePointerCapture(e.pointerId); } catch {}
+    }
+    canvas.addEventListener('pointerup', releasePointer);
+    canvas.addEventListener('pointercancel', releasePointer);
+
+    canvas.addEventListener('dblclick', burst);
+    canvas.addEventListener('click', (e) => {
+      if (Math.abs(e.clientX - pointer.x) + Math.abs(e.clientY - pointer.y) < 8) burst();
+    });
+
+    function burst() {
+      for (const b of balls) {
+        const out = b.p.clone().normalize().multiplyScalar(THREE.MathUtils.randFloat(0.035, 0.08));
+        b.v.add(out);
+      }
+    }
+
+    function resize() {
+      const w = innerWidth;
+      const h = innerHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.position.z = w < 720 ? 11 : 8.4;
+      camera.updateProjectionMatrix();
+    }
+    addEventListener('resize', resize);
+    resize();
+
+    const limit = 3.15;
+    const clock = new THREE.Clock();
+
+    function animate() {
+      const elapsed = clock.getElapsedTime();
+
+      pointer.targetY += pointer.down ? 0 : pointer.spin;
+      pointer.spin *= 0.992;
+      pointer.rotX += (pointer.targetX - pointer.rotX) * 0.08;
+      pointer.rotY += (pointer.targetY - pointer.rotY) * 0.08;
+      group.rotation.x = pointer.rotX;
+      group.rotation.y = pointer.rotY;
+
+      for (let i = 0; i < count; i++) {
+        const b = balls[i];
+        const breathe = 0.00055 * Math.sin(elapsed * 1.8 + b.phase);
+        b.v.x += breathe;
+        b.v.y += 0.00038 * Math.cos(elapsed * 1.4 + b.phase);
+        b.v.z += 0.00048 * Math.sin(elapsed * 1.2 + b.phase * 1.7);
+        b.v.multiplyScalar(0.994);
+        b.p.add(b.v);
+
+        const wall = limit - b.r;
+        if (Math.abs(b.p.x) > wall) { b.p.x = Math.sign(b.p.x) * wall; b.v.x *= -0.88; }
+        if (Math.abs(b.p.y) > wall) { b.p.y = Math.sign(b.p.y) * wall; b.v.y *= -0.88; }
+        if (Math.abs(b.p.z) > wall) { b.p.z = Math.sign(b.p.z) * wall; b.v.z *= -0.88; }
+
+        // Softly keep the cloud dense, without visible containers or controls.
+        b.v.addScaledVector(b.p, -0.00012);
+
+        dummy.position.copy(b.p);
+        const pulse = 1 + 0.045 * Math.sin(elapsed * 2.1 + b.phase);
+        dummy.scale.setScalar(b.r / 0.145 * pulse);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
